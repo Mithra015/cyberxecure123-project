@@ -124,11 +124,12 @@ even a cached or older build that calls `/api` on the Vercel domain can sign in.
 WebSocket connections go straight to the backend, so add any other frontend
 domain (for example a second Vercel project) to `CORS_ORIGINS` as well.
 
-If sign-in shows Vercel's "NOT_FOUND" page, the frontend build is calling
-`/api/...` on the Vercel domain instead of the backend. Check that the Vercel
-project is deploying **this** repository (`CyberXecure-Project`, branch `main`,
-Root Directory `frontend`) and redeploy; older CLI builds or a different repo
-do not contain this fix.
+If sign-in shows Vercel's "NOT_FOUND" page, the deployment is neither proxying
+`/api/*` nor calling the backend. Check that the Vercel project deploys a
+repository containing these `vercel.json` files and the fixed
+`frontend/src/lib/api.ts` (branch `main`, Root Directory `frontend`), then
+redeploy. A project deployed from an older source or a one-off CLI upload does
+not pick up these changes.
 
 ### Troubleshooting
 
