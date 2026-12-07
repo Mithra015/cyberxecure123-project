@@ -92,7 +92,9 @@ into Vercel, use:
 
 `frontend/vercel.json` adds the SPA rewrite, so refreshing or opening a React
 Router page such as `/login` or `/settings` serves `index.html` instead of
-Vercel's "This page could not be found." 404.
+Vercel's "This page could not be found." 404. It also proxies `/api/*` to the
+deployed backend, which means sign-in keeps working even for a browser that
+still has an older bundle cached.
 
 **Important:** the rewrite only takes effect after a new deployment. After
 changing `vercel.json`, project settings or environment variables, open
@@ -105,9 +107,12 @@ Output Directory must already point at the frontend (`npm run build` in
 `frontend`, output `dist`).
 
 The backend is **not** deployed by Vercel. It runs separately at
-`https://cyberxecure-api-mithra015.onrender.com`, and production builds use that
-origin automatically when `VITE_API_BASE_URL` is not set. Set these Vercel
-environment variables only to override the default, then redeploy:
+`https://cyberxecure-api-mithra015.onrender.com`. A production build calls the
+site's own `/api` first and falls back to that backend origin, so it works with
+or without the Vercel proxy. An explicit `VITE_API_BASE_URL` overrides the
+fallback (values pointing at a `*.vercel.app` host are ignored, since the API is
+never served from Vercel). Set these Vercel environment variables only to
+override the default, then redeploy:
 
 - `VITE_API_BASE_URL` — optional backend origin override
 - `VITE_WS_URL` — optional; defaults to `VITE_API_BASE_URL` over `ws(s)`
@@ -116,6 +121,8 @@ The Vercel origin must be present in the backend's `CORS_ORIGINS`
 (e.g. `https://cyberxecure.vercel.app`). The deployed backend already allows
 that origin. Both `vercel.json` files also proxy `/api/*` to that backend, so
 even a cached or older build that calls `/api` on the Vercel domain can sign in.
+WebSocket connections go straight to the backend, so add any other frontend
+domain (for example a second Vercel project) to `CORS_ORIGINS` as well.
 
 If sign-in shows Vercel's "NOT_FOUND" page, the frontend build is calling
 `/api/...` on the Vercel domain instead of the backend. Check that the Vercel
