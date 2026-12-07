@@ -30,6 +30,30 @@ import type {
 const TOKEN_KEY = 'cyberguard.token'
 const USER_KEY = 'cyberguard.user'
 
+// The backend is hosted separately from the Vercel frontend. Production builds
+// fall back to that deployment when VITE_API_BASE_URL is not configured, so the
+// app can never send /api requests to the Vercel domain (which answers them
+// with its own 404 page). Development keeps using the Vite proxy, and an
+// explicit VITE_API_BASE_URL still wins in every environment.
+//
+// Vite bakes these values in at build time. A configured value wins, unless it
+// points at a *.vercel.app host: the API is never served from Vercel, and such
+// a value only reproduces the 404 this app used to show.
+const DEFAULT_PRODUCTION_API = 'https://cyberxecure-api-mithra015.onrender.com'
+
+function rejectVercelHost(value: string): string {
+  return /\.vercel\.app(\/|$)/i.test(value) ? '' : value
+}
+
+const configuredApi = rejectVercelHost((import.meta.env.VITE_API_BASE_URL ?? '').trim())
+const API_BASE_URL = (
+  configuredApi || (import.meta.env.PROD ? DEFAULT_PRODUCTION_API : '')
+).replace(/\/+$/, '')
+const configuredWs = rejectVercelHost(
+  (import.meta.env.VITE_WS_URL ?? '').trim(),
+).replace(/\/+$/, '')
+const WS_BASE_URL = configuredWs || API_BASE_URL.replace(/^http/, 'ws')
+
 export class ApiError extends Error {
   status: number
   detail: unknown
@@ -115,9 +139,21 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   let response: Response
   try {
-    response = await fetch(path, { ...init, headers })
+    response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers })
   } catch {
-    throw new ApiError(0, 'Cannot reach the CyberXecure API. Confirm the backend is running.')
+    // The configured backend could not be reached from the browser (typically a
+    // CORS rejection). Deployments with the vercel.json rules proxy /api to the
+    // same backend on the site's own origin, so retry relatively and let that
+    // proxy answer. Cross-origin JSON requests preflight first, so a failed
+    // probe never reaches the endpoint twice.
+    if (!API_BASE_URL) {
+      throw new ApiError(0, 'Cannot reach the CyberXecure API. Confirm the backend is running.')
+    }
+    try {
+      response = await fetch(path, { ...init, headers })
+    } catch {
+      throw new ApiError(0, 'Cannot reach the CyberXecure API. Confirm the backend is running.')
+    }
   }
 
   if (response.status === 204) return undefined as T
@@ -132,15 +168,23 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       clearSession()
       window.dispatchEvent(new Event('cyberguard:session-expired'))
     }
+    // A static host (for example Vercel without VITE_API_BASE_URL configured)
+    // answers unknown /api paths with its own HTML 404 page. Never paste that
+    // markup into the UI; point at the likely misconfiguration instead.
+    const isHtml = typeof payload === 'string' && /^\s*</.test(payload)
     const detail =
-      payload && typeof payload === 'object' && 'detail' in payload
+      !isHtml && payload && typeof payload === 'object' && 'detail' in payload
         ? (payload as { detail: unknown }).detail
-        : payload
+        : isHtml
+          ? undefined
+          : payload
     const message =
       detailMessage(detail) ||
-      (response.status === 403
-        ? 'You do not have permission to perform this action.'
-        : `Request failed with status ${response.status}.`)
+      (isHtml
+        ? `The server returned an HTML page instead of an API response (HTTP ${response.status}). Set VITE_API_BASE_URL to the deployed backend URL and redeploy the frontend.`
+        : response.status === 403
+          ? 'You do not have permission to perform this action.'
+          : `Request failed with status ${response.status}.`)
     throw new ApiError(response.status, message, detail)
   }
 
@@ -400,7 +444,7 @@ export async function downloadReport(
 ): Promise<void> {
   const token = getStoredToken()
   const response = await fetch(
-    `/api/reports/export${buildQuery({ format, minutes, source })}`,
+    `${API_BASE_URL}/api/reports/export${buildQuery({ format, minutes, source })}`,
     {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     },
@@ -429,6 +473,7 @@ export async function downloadReport(
 }
 
 export const websocketUrl = (): string => {
+  if (WS_BASE_URL) return `${WS_BASE_URL}/ws/monitoring`
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${protocol}//${window.location.host}/ws/monitoring`
 }

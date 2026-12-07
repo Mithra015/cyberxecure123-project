@@ -42,16 +42,96 @@ A complete Security Operations Center platform for real-time cyber threat detect
 
 ## Running
 
-```bash
-# From the CyberXecure directory
-cd backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+### First-time setup (from the CyberXecure root)
 
-# In a second terminal, from the CyberXecure directory:
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 cd frontend
 npm install
+cd ..
+copy backend\.env.example backend\.env   # then set a real JWT_SECRET
+```
+
+### Start both servers (two terminals, from the CyberXecure root)
+
+```powershell
+# Terminal 1 - backend on http://127.0.0.1:8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --reload-dir backend --host 127.0.0.1 --port 8000
+```
+
+```powershell
+# Terminal 2 - frontend on http://127.0.0.1:5173
+cd frontend
 npm run dev
 ```
+
+Open http://127.0.0.1:5173 and sign in. The Vite dev server proxies `/api` and `/ws`
+to `http://127.0.0.1:8000`; set `VITE_API_TARGET` in `frontend/.env` to change that.
+
+### Production-style preview
+
+```powershell
+cd frontend
+npm run build     # writes frontend/dist
+npm run preview   # http://127.0.0.1:4173, also proxies /api and /ws
+```
+
+The backend also serves `frontend/dist` directly on port 8000 when the build exists.
+
+### Deploying the frontend to Vercel
+
+The frontend is a Vite single-page app in `frontend/`. When importing the repo
+into Vercel, use:
+
+- **Root Directory:** `frontend`
+- **Framework Preset:** Vite
+- **Build Command:** `npm run build`
+- **Output Directory:** `dist`
+- **Install Command:** `npm install`
+
+`frontend/vercel.json` adds the SPA rewrite, so refreshing or opening a React
+Router page such as `/login` or `/settings` serves `index.html` instead of
+Vercel's "This page could not be found." 404.
+
+**Important:** the rewrite only takes effect after a new deployment. After
+changing `vercel.json`, project settings or environment variables, open
+**Deployments → … → Redeploy** (or push a commit) and wait for the new build.
+
+If the project's **Root Directory** is left at the repository root instead of
+`frontend`, Vercel does not read `frontend/vercel.json`. The repository-root
+`vercel.json` provides the same rewrite for that setup; its Build Command and
+Output Directory must already point at the frontend (`npm run build` in
+`frontend`, output `dist`).
+
+The backend is **not** deployed by Vercel. It runs separately at
+`https://cyberxecure-api-mithra015.onrender.com`, and production builds use that
+origin automatically when `VITE_API_BASE_URL` is not set. Set these Vercel
+environment variables only to override the default, then redeploy:
+
+- `VITE_API_BASE_URL` — optional backend origin override
+- `VITE_WS_URL` — optional; defaults to `VITE_API_BASE_URL` over `ws(s)`
+
+The Vercel origin must be present in the backend's `CORS_ORIGINS`
+(e.g. `https://cyberxecure.vercel.app`). The deployed backend already allows
+that origin. Both `vercel.json` files also proxy `/api/*` to that backend, so
+even a cached or older build that calls `/api` on the Vercel domain can sign in.
+
+If sign-in shows Vercel's "NOT_FOUND" page, the frontend build is calling
+`/api/...` on the Vercel domain instead of the backend. Check that the Vercel
+project is deploying **this** repository (`CyberXecure-Project`, branch `main`,
+Root Directory `frontend`) and redeploy; older CLI builds or a different repo
+do not contain this fix.
+
+### Troubleshooting
+
+- `ModuleNotFoundError: No module named 'app'` means uvicorn was started from the
+  wrong directory. Run the backend command above from the CyberXecure root, or
+  `cd backend` and use `..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload`.
+- `Cannot reach the CyberXecure API` means the backend is not answering on port 8000.
+  Verify with `http://127.0.0.1:8000/api/health`, then check the backend terminal for errors.
+- `Port 8000 is already in use` means another uvicorn is still running. Stop it
+  (`Get-NetTCPConnection -LocalPort 8000 | Select-Object OwningProcess`) and restart.
 
 ## Deployment
 
