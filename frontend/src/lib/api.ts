@@ -129,6 +129,26 @@ function detailMessage(detail: unknown): string {
   return ''
 }
 
+// The app may run on a host that proxies /api to the backend (see vercel.json)
+// or point straight at the backend origin. Try the site's own origin first,
+// then the configured backend, so a host without the proxy still works and a
+// CORS-restricted backend is never the only option.
+function apiOrigins(): string[] {
+  return API_BASE_URL ? ['', API_BASE_URL] : ['']
+}
+
+async function readPayload(response: Response): Promise<unknown> {
+  if (response.status === 204) return undefined
+  const contentType = response.headers.get('content-type') || ''
+  return contentType.includes('application/json')
+    ? await response.json().catch(() => null)
+    : await response.text()
+}
+
+function isHtmlDocument(payload: unknown): boolean {
+  return typeof payload === 'string' && /^\s*</.test(payload)
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken()
   const headers = new Headers(init.headers)
@@ -137,41 +157,45 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers })
-  } catch {
-    // The configured backend could not be reached from the browser (typically a
-    // CORS rejection). Deployments with the vercel.json rules proxy /api to the
-    // same backend on the site's own origin, so retry relatively and let that
-    // proxy answer. Cross-origin JSON requests preflight first, so a failed
-    // probe never reaches the endpoint twice.
-    if (!API_BASE_URL) {
-      throw new ApiError(0, 'Cannot reach the CyberXecure API. Confirm the backend is running.')
-    }
+  let response: Response | null = null
+  let payload: unknown = null
+
+  for (const origin of apiOrigins()) {
     try {
-      response = await fetch(path, { ...init, headers })
+      const candidate = await fetch(`${origin}${path}`, { ...init, headers })
+      const body = await readPayload(candidate)
+      // A static host without an /api proxy answers API routes with its SPA
+      // HTML. That is a routing miss, not a response, so try the next origin.
+      if (candidate.ok && isHtmlDocument(body)) {
+        response = null
+        payload = null
+        continue
+      }
+      response = candidate
+      payload = body
+      break
     } catch {
-      throw new ApiError(0, 'Cannot reach the CyberXecure API. Confirm the backend is running.')
+      // Network/CORS failure. Cross-origin JSON requests preflight first, so a
+      // failed attempt never reaches the endpoint twice. Try the next origin.
+      response = null
+      payload = null
     }
   }
 
-  if (response.status === 204) return undefined as T
+  if (!response) {
+    throw new ApiError(0, 'Cannot reach the CyberXecure API. Confirm the backend is running.')
+  }
 
-  const contentType = response.headers.get('content-type') || ''
-  const payload = contentType.includes('application/json')
-    ? await response.json().catch(() => null)
-    : await response.text()
+  if (response.status === 204) return undefined as T
 
   if (!response.ok) {
     if (response.status === 401 && getStoredToken()) {
       clearSession()
       window.dispatchEvent(new Event('cyberguard:session-expired'))
     }
-    // A static host (for example Vercel without VITE_API_BASE_URL configured)
-    // answers unknown /api paths with its own HTML 404 page. Never paste that
-    // markup into the UI; point at the likely misconfiguration instead.
-    const isHtml = typeof payload === 'string' && /^\s*</.test(payload)
+    // Never paste a static host's HTML error page into the UI; point at the
+    // likely misconfiguration instead.
+    const isHtml = isHtmlDocument(payload)
     const detail =
       !isHtml && payload && typeof payload === 'object' && 'detail' in payload
         ? (payload as { detail: unknown }).detail
@@ -181,7 +205,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const message =
       detailMessage(detail) ||
       (isHtml
-        ? `The server returned an HTML page instead of an API response (HTTP ${response.status}). Set VITE_API_BASE_URL to the deployed backend URL and redeploy the frontend.`
+        ? `The server returned an HTML page instead of an API response (HTTP ${response.status}). Check that the deployment proxies /api to the backend.`
         : response.status === 403
           ? 'You do not have permission to perform this action.'
           : `Request failed with status ${response.status}.`)
