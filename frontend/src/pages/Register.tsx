@@ -100,7 +100,7 @@ export function RegisterPage() {
                 placeholder="analyst.name"
                 autoComplete="username"
                 className="pl-9"
-                pattern="[A-Za-z0-9_.-]+"
+                pattern="[A-Za-z0-9_.\-]+"
                 minLength={3}
                 required
               />
