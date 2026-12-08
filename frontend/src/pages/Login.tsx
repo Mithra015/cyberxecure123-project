@@ -60,7 +60,7 @@ export function LoginPage() {
             <TextInput
               value={username}
               onChange={(event) => setUsername(event.target.value)}
-              placeholder="admin"
+              placeholder="your.username"
               autoComplete="username"
               autoFocus
               className="pl-9"
